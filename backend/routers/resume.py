@@ -1,11 +1,13 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException, Header
 from typing import Optional
+import logging
 from backend.services.resume_parser import parse_resume
 from backend.services.skill_extractor import extract_skills, extract_education, extract_experience, extract_certifications
 from backend.services.skill_normalizer import normalize_skills, normalize_skill
-from backend.services.auth_service import get_current_user
+from backend.services.auth_service import get_current_user, save_user_resume_data
 from backend.models.schemas import ResumeUploadResponse, SkillNormalizeRequest, SkillNormalizeResponse
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 @router.post("/api/resume/upload", response_model=ResumeUploadResponse)
@@ -51,7 +53,18 @@ async def upload_resume(
             warning_msg = f"Only {len(skills)} skill(s) detected. To ensure accurate role recommendations, please verify or add your skills below."
         else:
             confidence = round(min(1.0, 0.6 + (len(skills) * 0.04)), 2)
-        
+
+        # Persist extracted skills & certifications to user_profiles in Supabase
+        try:
+            save_user_resume_data(
+                user_id=user.id,
+                email=user.email,
+                skills=skills,
+                certifications=certifications,
+            )
+        except Exception as persist_err:
+            logger.warning(f"Could not persist resume skills/certifications: {persist_err}")
+
         return ResumeUploadResponse(
             skills=skills,
             education=education,

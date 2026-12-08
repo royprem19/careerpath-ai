@@ -418,6 +418,7 @@ def login_user(req: UserLoginRequest) -> AuthResponse:
                     "department": dept,
                     "graduation_year": grad_yr,
                     "skills": row.get("skills") or [],
+                    "certifications": row.get("certifications") or [],
                     "email_verified": is_verified
                 }
                 _LOCAL_USERS_DB[email_clean] = user_record
@@ -455,7 +456,8 @@ def login_user(req: UserLoginRequest) -> AuthResponse:
             institution_name=user_record.get("institution_name"),
             department=user_record.get("department"),
             graduation_year=user_record.get("graduation_year"),
-            skills=[],
+            skills=user_record.get("skills") or [],
+            certifications=user_record.get("certifications") or [],
             email_verified=True
         )
     )
@@ -509,7 +511,8 @@ def get_current_user(token: str) -> Optional[UserResponse]:
                     institution_name=row.get("institution_name") or auth_data.get("institution_name", "Other Indian University / Institute"),
                     department=auth_data.get("department", "Computer Science & Engineering"),
                     graduation_year=auth_data.get("graduation_year", 2026),
-                    skills=[]
+                    skills=row.get("skills") or [],
+                    certifications=row.get("certifications") or []
                 )
                 _LOCAL_USERS_DB[email] = {
                     "id": user_res.id,
@@ -520,7 +523,8 @@ def get_current_user(token: str) -> Optional[UserResponse]:
                     "institution_name": user_res.institution_name,
                     "department": user_res.department,
                     "graduation_year": user_res.graduation_year,
-                    "skills": []
+                    "skills": user_res.skills,
+                    "certifications": user_res.certifications
                 }
                 return user_res
         except Exception as e:
@@ -542,6 +546,39 @@ def get_current_user(token: str) -> Optional[UserResponse]:
 
     return None
 
+def save_user_resume_data(
+    user_id: str,
+    email: str,
+    skills: Optional[list] = None,
+    certifications: Optional[list] = None,
+) -> None:
+    """Persists extracted resume skills and certifications to Supabase user_profiles and local cache."""
+    email_clean = (email or "").strip().lower()
+    if email_clean and email_clean in _LOCAL_USERS_DB:
+        if skills is not None:
+            _LOCAL_USERS_DB[email_clean]["skills"] = skills
+        if certifications is not None:
+            _LOCAL_USERS_DB[email_clean]["certifications"] = certifications
+
+    supabase = get_supabase()
+    if not supabase:
+        return
+
+    updates: Dict[str, Any] = {}
+    if skills is not None:
+        updates["skills"] = skills
+    if certifications is not None:
+        updates["certifications"] = certifications
+    if not updates:
+        return
+
+    try:
+        res = supabase.table("user_profiles").update(updates).eq("id", user_id).execute()
+        if (not res.data) and email_clean:
+            supabase.table("user_profiles").update(updates).eq("email", email_clean).execute()
+    except Exception as e:
+        logger.warning(f"Failed to persist resume data to Supabase: {e}")
+
 def update_user_profile(user_id: str, req: UserUpdateRequest) -> UserResponse:
     supabase = get_supabase()
     matched_email = None
@@ -558,6 +595,10 @@ def update_user_profile(user_id: str, req: UserUpdateRequest) -> UserResponse:
                 u["department"] = req.department.strip()
             if req.graduation_year is not None:
                 u["graduation_year"] = req.graduation_year
+            if req.skills is not None:
+                u["skills"] = req.skills
+            if req.certifications is not None:
+                u["certifications"] = req.certifications
             break
 
     # Update in Supabase
@@ -566,6 +607,10 @@ def update_user_profile(user_id: str, req: UserUpdateRequest) -> UserResponse:
             updates: Dict[str, Any] = {}
             if req.user_name is not None and req.user_name.strip():
                 updates["user_name"] = req.user_name.strip()
+            if req.skills is not None:
+                updates["skills"] = req.skills
+            if req.certifications is not None:
+                updates["certifications"] = req.certifications
 
             curr = supabase.table("user_profiles").select("*").eq("id", user_id).execute()
             if curr.data:
@@ -587,17 +632,20 @@ def update_user_profile(user_id: str, req: UserUpdateRequest) -> UserResponse:
                 
                 supabase.table("user_profiles").update(updates).eq("id", user_id).execute()
 
-                # Sync into local cache
+                # Sync into local cache (preserving password_hash)
                 if matched_email:
+                    existing_hash = (_LOCAL_USERS_DB.get(matched_email) or {}).get("password_hash") or auth_data.get("password_hash")
                     _LOCAL_USERS_DB[matched_email] = {
                         "id": user_id,
                         "email": matched_email,
                         "user_name": updates.get("user_name", row.get("user_name", "User")),
+                        "password_hash": existing_hash,
                         "role": row.get("role") or auth_data.get("role", "candidate"),
                         "institution_name": auth_data.get("institution_name", req.institution_name),
                         "department": auth_data.get("department", req.department),
                         "graduation_year": auth_data.get("graduation_year", req.graduation_year),
-                        "skills": row.get("skills") or []
+                        "skills": updates.get("skills", row.get("skills") or []),
+                        "certifications": updates.get("certifications", row.get("certifications") or [])
                     }
         except Exception as e:
             logger.warning(f"Error updating user profile in Supabase: {e}")
@@ -613,7 +661,8 @@ def update_user_profile(user_id: str, req: UserUpdateRequest) -> UserResponse:
             institution_name=u.get("institution_name"),
             department=u.get("department"),
             graduation_year=u.get("graduation_year"),
-            skills=[]
+            skills=u.get("skills") or [],
+            certifications=u.get("certifications") or []
         )
 
     return UserResponse(
@@ -624,5 +673,6 @@ def update_user_profile(user_id: str, req: UserUpdateRequest) -> UserResponse:
         institution_name=req.institution_name or "Other Indian University / Institute",
         department=req.department or "Computer Science & Engineering",
         graduation_year=req.graduation_year or 2026,
-        skills=[]
+        skills=req.skills or [],
+        certifications=req.certifications or []
     )

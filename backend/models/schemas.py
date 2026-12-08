@@ -191,6 +191,8 @@ class UserUpdateRequest(BaseModel):
     institution_name: Optional[str] = None
     department: Optional[str] = None
     graduation_year: Optional[int] = None
+    skills: Optional[List[str]] = None
+    certifications: Optional[List[str]] = None
 
     @field_validator("user_name")
     @classmethod
@@ -206,6 +208,18 @@ class UserUpdateRequest(BaseModel):
     @classmethod
     def validate_dept(cls, v: Optional[str]) -> Optional[str]:
         return sanitize_text(v, max_length=100, field_name="Department") if v else v
+
+    @field_validator("skills")
+    @classmethod
+    def validate_skills(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        return sanitize_skills_list(v) if v is not None else None
+
+    @field_validator("certifications")
+    @classmethod
+    def validate_certifications(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        if v is None:
+            return None
+        return [sanitize_text(c, max_length=150, field_name="Certification") for c in v[:50] if isinstance(c, str) and c.strip()]
 
 class RegistrationResponse(BaseModel):
     success: bool = True
@@ -254,6 +268,7 @@ class UserResponse(BaseModel):
     department: Optional[str] = None
     graduation_year: Optional[int] = None
     skills: List[str] = []
+    certifications: List[str] = []
     email_verified: bool = True
 
 class AuthResponse(BaseModel):

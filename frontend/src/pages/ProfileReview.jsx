@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext';
+import { updateUserProfile } from '../services/api';
 import SkillTag from '../components/SkillTag';
 import { 
   GraduationCap, 
@@ -18,7 +19,7 @@ import {
 } from 'lucide-react';
 
 const ProfileReview = () => {
-  const { userProfile, setUserProfile } = useAppContext();
+  const { userProfile, setUserProfile, token } = useAppContext();
   const navigate = useNavigate();
   const [newSkill, setNewSkill] = useState('');
 
@@ -100,21 +101,33 @@ const ProfileReview = () => {
   }, [userProfile?.experience]);
 
   // Skill Management
+  const syncSkillsToBackend = (updatedSkills) => {
+    if (token) {
+      updateUserProfile({ skills: updatedSkills }).catch((err) =>
+        console.warn('Could not sync skills to backend:', err)
+      );
+    }
+  };
+
   const handleRemoveSkill = (skillToRemove) => {
+    const updatedSkills = (userProfile.skills || []).filter(s => s !== skillToRemove);
     setUserProfile({
       ...userProfile,
-      skills: (userProfile.skills || []).filter(s => s !== skillToRemove)
+      skills: updatedSkills
     });
+    syncSkillsToBackend(updatedSkills);
   };
 
   const handleAddSkill = (e) => {
     if (e.key === 'Enter' && newSkill.trim()) {
       e.preventDefault();
       if (!userProfile?.skills?.includes(newSkill.trim())) {
+        const updatedSkills = [...(userProfile?.skills || []), newSkill.trim()];
         setUserProfile({
           ...userProfile,
-          skills: [...(userProfile?.skills || []), newSkill.trim()]
+          skills: updatedSkills
         });
+        syncSkillsToBackend(updatedSkills);
       }
       setNewSkill('');
     }
@@ -122,10 +135,12 @@ const ProfileReview = () => {
 
   const addManualSkill = () => {
     if (newSkill.trim() && !userProfile?.skills?.includes(newSkill.trim())) {
+      const updatedSkills = [...(userProfile?.skills || []), newSkill.trim()];
       setUserProfile({
         ...userProfile,
-        skills: [...(userProfile?.skills || []), newSkill.trim()]
+        skills: updatedSkills
       });
+      syncSkillsToBackend(updatedSkills);
       setNewSkill('');
     }
   };
