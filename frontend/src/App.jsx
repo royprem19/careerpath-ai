@@ -8,7 +8,6 @@ import RoleSelection from './pages/RoleSelection';
 import Dashboard from './pages/Dashboard';
 import AuthPage from './pages/AuthPage';
 import UserProfilePage from './pages/UserProfilePage';
-import VerifyEmailPage from './pages/VerifyEmailPage';
 import AboutPage from './pages/AboutPage';
 import CareerGrowthSimulator from './pages/CareerGrowthSimulator';
 import MarketInsightsPage from './pages/MarketInsightsPage';
@@ -30,7 +29,6 @@ function App() {
               <Route path="/market-insights" element={<MarketInsightsPage />} />
               <Route path="/auth" element={<AuthPage />} />
               <Route path="/my-profile" element={<UserProfilePage />} />
-              <Route path="/verify-email" element={<VerifyEmailPage />} />
             </Routes>
           </main>
         </div>

@@ -211,7 +211,10 @@ class RegistrationResponse(BaseModel):
     success: bool = True
     message: str
     email: str
-    email_verified: bool = False
+    email_verified: bool = True
+    access_token: Optional[str] = None
+    token_type: str = "bearer"
+    user: Optional["UserResponse"] = None
 
 class EmailVerificationRequest(BaseModel):
     token: str
@@ -227,6 +230,14 @@ class EmailVerificationResponse(BaseModel):
     email: Optional[str] = None
 
 class ResendVerificationRequest(BaseModel):
+    email: str
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        return sanitize_email(v)
+
+class ActivateAccountRequest(BaseModel):
     email: str
 
     @field_validator("email")

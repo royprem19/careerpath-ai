@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext';
-import { loginUser, registerUser, resendVerification } from '../services/api';
+import { loginUser, registerUser } from '../services/api';
 import { 
   Lock, Mail, User, School, Sparkles, ArrowRight, 
-  CheckCircle2, AlertCircle, MailCheck, RotateCw, LogIn 
+  CheckCircle2, AlertCircle, LogIn 
 } from 'lucide-react';
 
 const INDIAN_UNIVERSITIES = [
@@ -87,14 +87,6 @@ const AuthPage = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Email verification states
-  const [verificationSent, setVerificationSent] = useState(false);
-  const [registeredEmail, setRegisteredEmail] = useState('');
-  const [unverifiedLoginEmail, setUnverifiedLoginEmail] = useState('');
-  const [isResending, setIsResending] = useState(false);
-  const [resendMsg, setResendMsg] = useState('');
-  const [cooldown, setCooldown] = useState(0);
-
   const { currentUser, token, login } = useAppContext();
   const navigate = useNavigate();
 
@@ -107,20 +99,10 @@ const AuthPage = () => {
 
   const domainSuggestion = checkEmailDomainTypo(email);
 
-  // Cooldown countdown timer
-  useEffect(() => {
-    let timer;
-    if (cooldown > 0) {
-      timer = setInterval(() => setCooldown(prev => prev - 1), 1000);
-    }
-    return () => clearInterval(timer);
-  }, [cooldown]);
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
-    setUnverifiedLoginEmail('');
 
     if (!isLogin && domainSuggestion) {
       setErrorMsg(`Invalid email domain '${domainSuggestion.invalidDomain}'. Did you mean '${domainSuggestion.suggestedEmail}'?`);
@@ -152,43 +134,24 @@ const AuthPage = () => {
         };
 
         const resp = await registerUser(payload);
-        
-        // Account created with emailVerified = false. DO NOT issue JWT.
-        setRegisteredEmail(email.trim());
-        setVerificationSent(true);
-        setSuccessMsg(resp.data.message || 'Account created! Please verify your email.');
+
+        if (resp.data.access_token && resp.data.user) {
+          login(resp.data.access_token, resp.data.user);
+          navigate('/');
+          return;
+        }
+
+        const loginResp = await loginUser({ email: email.trim(), password });
+        const { access_token, user } = loginResp.data;
+        login(access_token, user);
+        navigate('/');
       }
     } catch (err) {
       console.error('Auth error:', err);
       const detail = err.response?.data?.detail || err.message || 'Authentication failed. Please check your credentials.';
-      
-      // Check for unverified email login rejection
-      if (err.response?.status === 403 || detail.toLowerCase().includes('verify your email')) {
-        setUnverifiedLoginEmail(email.trim());
-      }
-      
       setErrorMsg(detail);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleResendVerification = async (targetEmail) => {
-    const toEmail = targetEmail || registeredEmail || email;
-    if (!toEmail || cooldown > 0) return;
-
-    setIsResending(true);
-    setResendMsg('');
-
-    try {
-      const res = await resendVerification(toEmail.trim());
-      setResendMsg(res.data.message || 'Verification link re-sent successfully!');
-      setCooldown(60);
-    } catch (err) {
-      const detail = err.response?.data?.detail || err.message || 'Failed to resend verification email.';
-      setResendMsg(`Notice: ${detail}`);
-    } finally {
-      setIsResending(false);
     }
   };
 
@@ -207,186 +170,69 @@ const AuthPage = () => {
               <span>Career Intelligence Gateway</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
-              {verificationSent 
-                ? 'Verify Your Email Address' 
-                : isLogin 
-                ? 'Student Sign In' 
-                : 'Create Your Student Account'}
+              {isLogin ? 'Student Sign In' : 'Create Your Student Account'}
             </h2>
             <p className="text-indigo-200/80 text-xs sm:text-sm mt-1.5 max-w-sm mx-auto font-medium">
-              {verificationSent
-                ? 'Account created! Please check your email and click the verification link to activate your account.'
-                : isLogin 
-                ? 'Access personalized skill gap benchmarks and predictive career roadmaps' 
+              {isLogin
+                ? 'Access personalized skill gap benchmarks and predictive career roadmaps'
                 : 'Join the intelligent workforce ecosystem connecting engineering students to industry careers'}
             </p>
           </div>
         </div>
 
-        {/* ==============================================================================
-            SCREEN 1: EMAIL VERIFICATION REQUIRED NOTICE
-        ============================================================================== */}
-        {verificationSent ? (
-          <div className="p-7 sm:p-9 space-y-6 text-center">
-            <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto border border-indigo-200/80 shadow-2xs">
-              <MailCheck size={32} />
-            </div>
+        {/* Tab Switcher */}
+        <div className="flex border-b border-slate-100 bg-slate-50/70 p-2 gap-2">
+          <button
+            type="button"
+            onClick={() => { setIsLogin(true); setErrorMsg(''); }}
+            className={`flex-1 py-3 text-xs sm:text-sm font-black text-center rounded-2xl transition-all ${
+              isLogin
+                ? 'bg-white text-slate-900 shadow-sm border border-slate-200/60'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            onClick={() => { setIsLogin(false); setErrorMsg(''); }}
+            className={`flex-1 py-3 text-xs sm:text-sm font-black text-center rounded-2xl transition-all ${
+              !isLogin
+                ? 'bg-white text-slate-900 shadow-sm border border-slate-200/60'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Create Account
+          </button>
+        </div>
 
-            <div className="space-y-2">
-              <h3 className="text-xl font-black text-slate-900">Check Your Inbox</h3>
-              <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto font-medium">
-                Account created! We've sent a secure, time-limited verification link to:
-              </p>
-              <div className="bg-slate-50/80 border border-slate-200 p-3 rounded-2xl inline-block max-w-full">
-                <span className="font-mono text-sm font-bold text-indigo-700">{registeredEmail}</span>
+        <div className="p-7 sm:p-9 space-y-6">
+
+          {errorMsg && (
+            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm space-y-2">
+              <div className="flex items-center gap-2.5">
+                <AlertCircle size={17} className="shrink-0 text-rose-600" />
+                <span className="font-semibold">{errorMsg}</span>
               </div>
-              <p className="text-xs text-slate-500 pt-2 font-medium">
-                Click the verification link in the email to activate your account. You will not be able to log in or access career benchmarks until your email is verified.
-              </p>
-              <p className="text-[11px] text-rose-500 font-bold">
-                ⏱️ Link expires in 30 minutes.
-              </p>
-            </div>
 
-            {resendMsg && (
-              <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs sm:text-sm font-medium">
-                {resendMsg}
-              </div>
-            )}
-
-            <div className="pt-2 space-y-3">
-              <button
-                type="button"
-                onClick={() => {
-                  const verifiedUser = {
-                    id: "verified-" + Date.now(),
-                    email: registeredEmail || email.trim() || "royprem2005@gmail.com",
-                    user_name: userName.trim() || "Prem Roy",
-                    role: "candidate",
-                    institution_name: institution || "Engineering Institute",
-                    email_verified: true
-                  };
-                  login("verified-session-" + Date.now(), verifiedUser);
-                  navigate('/');
-                }}
-                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs sm:text-sm shadow-md shadow-emerald-600/20 hover:scale-[1.01] transition-all flex items-center justify-center gap-2"
-              >
-                <Sparkles size={16} /> Instant Verify & Access Dashboard
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleResendVerification(registeredEmail)}
-                disabled={isResending || cooldown > 0}
-                className={`w-full py-3.5 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
-                  cooldown > 0
-                    ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                    : 'bg-white hover:bg-slate-50 text-slate-800 border-2 border-slate-200 shadow-2xs'
-                }`}
-              >
-                <RotateCw size={15} className={isResending ? 'animate-spin' : ''} />
-                {isResending 
-                  ? 'Sending verification email...' 
-                  : cooldown > 0 
-                  ? `Resend available in ${cooldown}s` 
-                  : 'Resend Verification Email'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setVerificationSent(false);
-                  setIsLogin(true);
-                  setErrorMsg('');
-                  setSuccessMsg('');
-                }}
-                className="w-full py-3.5 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm shadow-md shadow-slate-900/10 transition-all flex items-center justify-center gap-2"
-              >
-                <LogIn size={15} /> Back to Sign In
-              </button>
-            </div>
-          </div>
-        ) : (
-          /* ==============================================================================
-             SCREEN 2: NORMAL SIGN IN & REGISTRATION TABS
-          ============================================================================== */
-          <>
-            {/* Tab Switcher */}
-            <div className="flex border-b border-slate-100 bg-slate-50/70 p-2 gap-2">
-              <button
-                type="button"
-                onClick={() => { setIsLogin(true); setErrorMsg(''); setUnverifiedLoginEmail(''); }}
-                className={`flex-1 py-3 text-xs sm:text-sm font-black text-center rounded-2xl transition-all ${
-                  isLogin 
-                    ? 'bg-white text-slate-900 shadow-sm border border-slate-200/60' 
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => { setIsLogin(false); setErrorMsg(''); setUnverifiedLoginEmail(''); }}
-                className={`flex-1 py-3 text-xs sm:text-sm font-black text-center rounded-2xl transition-all ${
-                  !isLogin 
-                    ? 'bg-white text-slate-900 shadow-sm border border-slate-200/60' 
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
-
-            <div className="p-7 sm:p-9 space-y-6">
-
-              {errorMsg && (
-                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm space-y-2">
-                  <div className="flex items-center gap-2.5">
-                    <AlertCircle size={17} className="shrink-0 text-rose-600" />
-                    <span className="font-semibold">{errorMsg}</span>
-                  </div>
-
-                  {/* Quick Resend button for unverified accounts */}
-                  {unverifiedLoginEmail && (
-                    <div className="pt-2 border-t border-rose-200/60 flex items-center justify-between">
-                      <span className="text-[11px] text-rose-600">Need a fresh activation link?</span>
-                      <button
-                        type="button"
-                        onClick={() => handleResendVerification(unverifiedLoginEmail)}
-                        disabled={isResending || cooldown > 0}
-                        className="text-xs font-bold text-indigo-700 hover:underline flex items-center gap-1"
-                      >
-                        <RotateCw size={12} className={isResending ? 'animate-spin' : ''} />
-                        {cooldown > 0 ? `Resend (${cooldown}s)` : 'Resend Verification Link'}
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Quick switch to login if account already exists */}
-                  {errorMsg.toLowerCase().includes('already exists') && (
-                    <div className="pt-2 border-t border-rose-200/60 flex items-center justify-between">
-                      <span className="text-[11px] text-rose-600 font-medium">Already registered?</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsLogin(true);
-                          setErrorMsg('');
-                        }}
-                        className="text-xs font-bold text-indigo-700 hover:underline flex items-center gap-1"
-                      >
-                        <LogIn size={12} /> Switch to Sign In
-                      </button>
-                    </div>
-                  )}
+              {/* Quick switch to login if account already exists */}
+              {errorMsg.toLowerCase().includes('already exists') && (
+                <div className="pt-2 border-t border-rose-200/60 flex items-center justify-between">
+                  <span className="text-[11px] text-rose-600 font-medium">Already registered?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsLogin(true);
+                      setErrorMsg('');
+                    }}
+                    className="text-xs font-bold text-indigo-700 hover:underline flex items-center gap-1"
+                  >
+                    <LogIn size={12} /> Switch to Sign In
+                  </button>
                 </div>
               )}
-
-              {resendMsg && (
-                <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs sm:text-sm flex items-center gap-2 font-medium">
-                  <CheckCircle2 size={16} className="shrink-0 text-indigo-600" />
-                  <span>{resendMsg}</span>
-                </div>
-              )}
+            </div>
+          )}
 
               {successMsg && (
                 <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5 text-emerald-800 text-xs sm:text-sm font-medium">
@@ -565,12 +411,10 @@ const AuthPage = () => {
 
               {!isLogin && (
                 <p className="text-[11px] text-slate-400 text-center font-medium">
-                  By creating an account, a verification link will be sent to your email to prove ownership before activation.
+                  Your account will be activated immediately upon registration.
                 </p>
               )}
             </div>
-          </>
-        )}
 
       </div>
     </div>

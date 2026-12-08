@@ -4,11 +4,12 @@ from typing import Optional
 from backend.models.schemas import (
     UserRegisterRequest, UserLoginRequest, UserUpdateRequest,
     AuthResponse, UserResponse, RegistrationResponse,
-    EmailVerificationRequest, EmailVerificationResponse, ResendVerificationRequest
+    EmailVerificationRequest, EmailVerificationResponse, ResendVerificationRequest,
+    ActivateAccountRequest
 )
 from backend.services.auth_service import (
     register_user, login_user, get_current_user, update_user_profile,
-    verify_email_token, resend_verification_email
+    verify_email_token, resend_verification_email, activate_user_account
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -67,6 +68,13 @@ async def api_resend_verification(req: ResendVerificationRequest):
         raise HTTPException(status_code=status_code, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to resend verification: {str(e)}")
+
+@router.post("/activate")
+async def api_activate_account(req: ActivateAccountRequest):
+    try:
+        return activate_user_account(req.email)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to activate account: {str(e)}")
 
 @router.get("/me", response_model=UserResponse)
 async def api_get_current_user(token: str = Depends(get_bearer_token)):

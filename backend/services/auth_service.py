@@ -251,64 +251,49 @@ def resend_verification_email(email: str) -> dict:
         "message": "If an unverified account exists for this email, a new verification link has been sent."
     }
 
+def activate_user_account(email: str) -> dict:
+    """Manually/instantly activates an account by email for instant access."""
+    email_clean = email.strip().lower()
+    if email_clean in _LOCAL_USERS_DB:
+        _LOCAL_USERS_DB[email_clean]["email_verified"] = True
+
+    supabase = get_supabase()
+    if supabase:
+        try:
+            resp = supabase.table("user_profiles").select("*").eq("email", email_clean).execute()
+            if resp.data:
+                row = resp.data[0]
+                exp = row.get("experience") or {}
+                auth_data = exp.get("auth") if isinstance(exp, dict) else {}
+                auth_data["email_verified"] = True
+                auth_data["verification_token"] = None
+                exp["auth"] = auth_data
+                try:
+                    supabase.table("user_profiles").update({"experience": exp, "email_verified": True}).eq("email", email_clean).execute()
+                except Exception:
+                    supabase.table("user_profiles").update({"experience": exp}).eq("email", email_clean).execute()
+        except Exception as e:
+            logger.warning(f"Could not persist verified state in Supabase: {e}")
+
+    return {
+        "success": True,
+        "message": "Account activated successfully! You can now log in.",
+        "email": email_clean
+    }
+
 def register_user(req: UserRegisterRequest) -> RegistrationResponse:
     email_clean = req.email.strip().lower()
     supabase = get_supabase()
 
     # 1. Check if email already exists
     if email_clean in _LOCAL_USERS_DB:
-        existing = _LOCAL_USERS_DB[email_clean]
-        if existing.get("email_verified", False):
-            raise ValueError("An account with this email address already exists. Please log in.")
-        # If unverified, update password & details, generate fresh token and resend
-        pwd_hash = hash_password(req.password)
-        existing["password_hash"] = pwd_hash
-        existing["user_name"] = req.user_name.strip()
-        existing["role"] = req.role
-        token = create_verification_token(email_clean, existing["id"])
-        send_verification_email(email_clean, existing.get("user_name", req.user_name.strip()), token)
-        _RESEND_COOLDOWNS[email_clean] = datetime.now(timezone.utc)
-        return RegistrationResponse(
-            success=True,
-            message="An unverified account with this email already exists. A fresh verification link has been sent to your email.",
-            email=email_clean,
-            email_verified=False
-        )
+        raise ValueError("An account with this email address already exists. Please log in.")
 
     if supabase:
         try:
-            existing = supabase.table("user_profiles").select("id, experience").eq("email", email_clean).execute()
+            existing = supabase.table("user_profiles").select("id").eq("email", email_clean).execute()
             if existing.data:
-                row = existing.data[0]
-                exp = row.get("experience") or {}
-                auth_data = exp.get("auth") if isinstance(exp, dict) else {}
-                if auth_data.get("email_verified", False):
-                    raise ValueError("An account with this email address already exists. Please log in.")
-                pwd_hash = hash_password(req.password)
-                auth_data["password_hash"] = pwd_hash
-                auth_data["email_verified"] = False
-                exp["auth"] = auth_data
-                supabase.table("user_profiles").update({
-                    "user_name": req.user_name.strip(),
-                    "experience": exp
-                }).eq("id", row["id"]).execute()
-                _LOCAL_USERS_DB[email_clean] = {
-                    "id": str(row["id"]),
-                    "email": email_clean,
-                    "user_name": req.user_name.strip(),
-                    "password_hash": pwd_hash,
-                    "email_verified": False,
-                    "role": req.role
-                }
-                token = create_verification_token(email_clean, str(row["id"]))
-                send_verification_email(email_clean, req.user_name.strip(), token)
-                _RESEND_COOLDOWNS[email_clean] = datetime.now(timezone.utc)
-                return RegistrationResponse(
-                    success=True,
-                    message="An unverified account with this email already exists. A fresh verification link has been sent to your email.",
-                    email=email_clean,
-                    email_verified=False
-                )
+                raise ValueError("An account with this email address already exists. Please log in.")
         except Exception as e:
             if "already exists" in str(e):
                 raise e
@@ -327,7 +312,7 @@ def register_user(req: UserRegisterRequest) -> RegistrationResponse:
         "department": req.department,
         "graduation_year": req.graduation_year,
         "skills": req.skills or [],
-        "email_verified": False,
+        "email_verified": True,
         "education": [{"degree": "B.Tech", "department": req.department, "year": req.graduation_year}],
         "experience": {
             "auth": {
@@ -336,7 +321,7 @@ def register_user(req: UserRegisterRequest) -> RegistrationResponse:
                 "institution_name": req.institution_name,
                 "department": req.department,
                 "graduation_year": req.graduation_year,
-                "email_verified": False
+                "email_verified": True
             }
         }
     }
@@ -359,17 +344,34 @@ def register_user(req: UserRegisterRequest) -> RegistrationResponse:
         except Exception as e:
             logger.warning(f"Could not persist user to Supabase: {e}")
 
-    # 3. Create verification token & dispatch verification email
-    token = create_verification_token(email_clean, user_id)
-    send_verification_email(email_clean, req.user_name.strip(), token)
-    _RESEND_COOLDOWNS[email_clean] = datetime.now(timezone.utc)
+    # 3. Issue JWT access token immediately
+    token = create_access_token({
+        "sub": user_id,
+        "email": email_clean,
+        "role": req.role,
+        "name": req.user_name.strip()
+    })
 
-    # CRITICAL: Do NOT issue JWT. Return registration confirmation with email_verified=False
+    user_resp = UserResponse(
+        id=user_id,
+        email=email_clean,
+        user_name=req.user_name.strip(),
+        role=req.role,
+        institution_name=req.institution_name,
+        department=req.department,
+        graduation_year=req.graduation_year,
+        skills=[],
+        email_verified=True
+    )
+
     return RegistrationResponse(
         success=True,
-        message="Account created! Please check your email and click the verification link to activate your account.",
+        message="Account created successfully!",
         email=email_clean,
-        email_verified=False
+        email_verified=True,
+        access_token=token,
+        token_type="bearer",
+        user=user_resp
     )
 
 def login_user(req: UserLoginRequest) -> AuthResponse:
@@ -415,12 +417,6 @@ def login_user(req: UserLoginRequest) -> AuthResponse:
 
     if not verify_password(req.password, user_record.get("password_hash", "")):
         raise ValueError("Invalid email or password.")
-
-    # CRITICAL SECURITY CHECK: Block unverified accounts from logging in or receiving JWT
-    if not user_record.get("email_verified", False):
-        raise ValueError(
-            "Please verify your email address before logging in. Check your inbox for the verification link."
-        )
 
     token = create_access_token({
         "sub": user_record["id"],
