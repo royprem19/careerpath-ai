@@ -321,14 +321,18 @@ def extract_certifications(text: str) -> list[str]:
         r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|'
         r'jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
     )
+    date_core = (
+        rf'(?:{month_names}\s+\d{{1,2}}(?:\s*,\s*\d{{4}})?|'
+        rf'{month_names}\s+\d{{4}}|'
+        rf'\d{{1,2}}[/-]\d{{1,2}}[/-]\d{{2,4}}|'
+        rf'\d{{4}}(?:\s*[-–]\s*\d{{4}})?)'
+    )
     pure_date_re = re.compile(
-        rf'^(?:issued\s*(?:on)?[:\-]?\s*)?(?:{month_names}\s+\d{{1,2}},?\s+\d{{4}}|'
-        rf'{month_names}\s+\d{{4}}|\d{{1,2}}[/-]\d{{1,2}}[/-]\d{{2,4}}|\d{{4}}(?:\s*[-–]\s*\d{{4}})?)$',
+        rf'^(?:issued\s*(?:on)?[:\-]?\s*)?{date_core}$',
         re.IGNORECASE,
     )
     inline_date_re = re.compile(
-        rf'(?:\s*[\(\[\|,–-]\s*(?:issued\s*(?:on)?[:\-]?\s*)?(?:{month_names}\s+\d{{1,2}},?\s+\d{{4}}|'
-        rf'{month_names}\s+\d{{4}}|\d{{1,2}}[/-]\d{{1,2}}[/-]\d{{2,4}}|\d{{4}})\s*[\)\]]?)+$',
+        rf'(?:\s*[\(\[\|,–-]?\s*(?:issued\s*(?:on)?[:\-]?\s*)?{date_core}\s*[\)\]]?)+$',
         re.IGNORECASE,
     )
 
@@ -336,7 +340,7 @@ def extract_certifications(text: str) -> list[str]:
         cleaned = re.sub(r'^[\s•\-\*\u2022\u25cf\d\.\)]+', '', item).strip()
         if not cleaned or pure_date_re.match(cleaned):
             return
-        # Remove trailing dates from certification names
+        # Remove trailing dates (e.g., "November 4,2026", "(March 12, 2025)", "September 30, 2025")
         cleaned = inline_date_re.sub('', cleaned).strip(' \t-|,.;:')
         if not cleaned or pure_date_re.match(cleaned):
             return
@@ -355,7 +359,8 @@ def extract_certifications(text: str) -> list[str]:
         re.IGNORECASE,
     )
     cert_header_re = re.compile(
-        r'^(?:certifications?|certificates?|licenses?\s*(?:&|and)\s*certifications?|courses?\s*(?:&|and)\s*certifications?)\s*[:\-]?\s*(.*)$',
+        r'^(?:certifications?\s*(?:&|and)\s*courses?|courses?\s*(?:&|and)\s*certifications?|'
+        r'licenses?\s*(?:&|and)\s*certifications?|certifications?|certificates?)\s*(?:[:\-]\s*(.*))?$',
         re.IGNORECASE,
     )
 
@@ -364,19 +369,21 @@ def extract_certifications(text: str) -> list[str]:
         if not line:
             continue
 
-        header_match = cert_header_re.match(line)
-        if header_match:
-            in_cert_section = True
-            inline_rest = header_match.group(1).strip()
-            if inline_rest:
-                for part in re.split(r'[|;,]', inline_rest):
-                    if part.strip():
-                        _add(part)
-            continue
+        is_bullet = bool(re.match(r'^[•\-\*\u2022\u25cf]', line))
+        if not is_bullet:
+            header_match = cert_header_re.match(line)
+            if header_match:
+                in_cert_section = True
+                inline_rest = (header_match.group(1) or "").strip()
+                if inline_rest:
+                    for part in re.split(r'[|;]', inline_rest):
+                        if part.strip():
+                            _add(part)
+                continue
 
         if in_cert_section:
             clean_heading = re.sub(r'[:\-\s]+$', '', line)
-            if section_stop_re.match(clean_heading) and len(clean_heading.split()) <= 4:
+            if not is_bullet and section_stop_re.match(clean_heading) and len(clean_heading.split()) <= 4:
                 in_cert_section = False
                 continue
             _add(line)
