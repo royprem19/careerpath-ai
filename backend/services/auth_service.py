@@ -379,14 +379,24 @@ def login_user(req: UserLoginRequest) -> AuthResponse:
     supabase = get_supabase()
     user_record = None
 
-    # Check local DB
-    if email_clean in _LOCAL_USERS_DB:
-        user_record = _LOCAL_USERS_DB[email_clean]
+    # Check local DB (only trust cache if it actually has password_hash)
+    cached = _LOCAL_USERS_DB.get(email_clean)
+    if cached and cached.get("password_hash"):
+        user_record = cached
     elif supabase:
         try:
             resp = supabase.table("user_profiles").select("*").eq("email", email_clean).execute()
             if resp.data:
-                row = resp.data[0]
+                # Prefer the newest row or a row with a valid password_hash
+                rows = list(reversed(resp.data))
+                selected_row = None
+                for r in rows:
+                    exp_r = r.get("experience") or {}
+                    auth_r = exp_r.get("auth") if isinstance(exp_r, dict) else {}
+                    if r.get("password_hash") or auth_r.get("password_hash"):
+                        selected_row = r
+                        break
+                row = selected_row or rows[0]
                 exp = row.get("experience") or {}
                 auth_data = exp.get("auth") if isinstance(exp, dict) else {}
                 pwd_hash = row.get("password_hash") or auth_data.get("password_hash")
@@ -394,7 +404,7 @@ def login_user(req: UserLoginRequest) -> AuthResponse:
                 inst = row.get("institution_name") or auth_data.get("institution_name", "IIT Madras")
                 dept = auth_data.get("department", "Computer Science & Engineering")
                 grad_yr = auth_data.get("graduation_year", 2026)
-                is_verified = row.get("email_verified") if "email_verified" in row else auth_data.get("email_verified", False)
+                is_verified = row.get("email_verified") if "email_verified" in row else auth_data.get("email_verified", True)
 
                 user_record = {
                     "id": str(row["id"]),
@@ -481,6 +491,7 @@ def get_current_user(token: str) -> Optional[UserResponse]:
                 row = resp.data[0]
                 exp = row.get("experience") or {}
                 auth_data = exp.get("auth") if isinstance(exp, dict) else {}
+                pwd_hash = row.get("password_hash") or auth_data.get("password_hash")
                 user_res = UserResponse(
                     id=str(row["id"]),
                     email=row["email"],
@@ -495,6 +506,7 @@ def get_current_user(token: str) -> Optional[UserResponse]:
                     "id": user_res.id,
                     "email": user_res.email,
                     "user_name": user_res.user_name,
+                    "password_hash": pwd_hash,
                     "role": user_res.role,
                     "institution_name": user_res.institution_name,
                     "department": user_res.department,
@@ -505,7 +517,7 @@ def get_current_user(token: str) -> Optional[UserResponse]:
         except Exception as e:
             logger.warning(f"Error fetching user from Supabase: {e}")
 
-    # Fallback to cryptographically validated claims inside token payload
+    # Fallback to cryptographically validated claims inside token payload (do NOT overwrite _LOCAL_USERS_DB without password_hash)
     if payload.get("sub") and email:
         fallback_user = UserResponse(
             id=str(payload.get("sub")),
@@ -517,16 +529,6 @@ def get_current_user(token: str) -> Optional[UserResponse]:
             graduation_year=2026,
             skills=[]
         )
-        _LOCAL_USERS_DB[email] = {
-            "id": fallback_user.id,
-            "email": fallback_user.email,
-            "user_name": fallback_user.user_name,
-            "role": fallback_user.role,
-            "institution_name": fallback_user.institution_name,
-            "department": fallback_user.department,
-            "graduation_year": fallback_user.graduation_year,
-            "skills": []
-        }
         return fallback_user
 
     return None
