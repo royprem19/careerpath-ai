@@ -317,8 +317,29 @@ def extract_certifications(text: str) -> list[str]:
     found = []
     seen = set()
 
+    month_names = (
+        r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|'
+        r'jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+    )
+    pure_date_re = re.compile(
+        rf'^(?:issued\s*(?:on)?[:\-]?\s*)?(?:{month_names}\s+\d{{1,2}},?\s+\d{{4}}|'
+        rf'{month_names}\s+\d{{4}}|\d{{1,2}}[/-]\d{{1,2}}[/-]\d{{2,4}}|\d{{4}}(?:\s*[-–]\s*\d{{4}})?)$',
+        re.IGNORECASE,
+    )
+    inline_date_re = re.compile(
+        rf'(?:\s*[\(\[\|,–-]\s*(?:issued\s*(?:on)?[:\-]?\s*)?(?:{month_names}\s+\d{{1,2}},?\s+\d{{4}}|'
+        rf'{month_names}\s+\d{{4}}|\d{{1,2}}[/-]\d{{1,2}}[/-]\d{{2,4}}|\d{{4}})\s*[\)\]]?)+$',
+        re.IGNORECASE,
+    )
+
     def _add(item: str):
         cleaned = re.sub(r'^[\s•\-\*\u2022\u25cf\d\.\)]+', '', item).strip()
+        if not cleaned or pure_date_re.match(cleaned):
+            return
+        # Remove trailing dates from certification names
+        cleaned = inline_date_re.sub('', cleaned).strip(' \t-|,.;:')
+        if not cleaned or pure_date_re.match(cleaned):
+            return
         if 3 <= len(cleaned) <= 140 and cleaned.lower() not in seen:
             seen.add(cleaned.lower())
             found.append(cleaned)
@@ -327,8 +348,10 @@ def extract_certifications(text: str) -> list[str]:
     lines = text.splitlines()
     in_cert_section = False
     section_stop_re = re.compile(
-        r'^(?:education|experience|work experience|projects?|skills?|technical skills|'
-        r'summary|objective|profile|publications?|awards?|extracurricular|languages?|interests?|declaration)\b',
+        r'^(?:education|experience|work experience|projects?|skills?|technical skills|soft skills|'
+        r'summary|objective|profile|publications?|awards?|achievements?|hobbies|interests?|'
+        r'extra[\s-]*curricular|co[\s-]*curricular|activities|languages?|strengths?|'
+        r'personal\s*(?:details|info|information)|references?|declaration)\b',
         re.IGNORECASE,
     )
     cert_header_re = re.compile(
@@ -352,7 +375,8 @@ def extract_certifications(text: str) -> list[str]:
             continue
 
         if in_cert_section:
-            if section_stop_re.match(line) and len(line.split()) <= 4:
+            clean_heading = re.sub(r'[:\-\s]+$', '', line)
+            if section_stop_re.match(clean_heading) and len(clean_heading.split()) <= 4:
                 in_cert_section = False
                 continue
             _add(line)
@@ -367,7 +391,6 @@ def extract_certifications(text: str) -> list[str]:
     lower_text = text.lower()
     for kw in cert_keywords:
         if re.search(rf'\b{re.escape(kw.lower())}\b', lower_text):
-            # Only add standalone keyword if no extracted line already mentions it
             if not any(kw.lower() in item.lower() for item in found):
                 _add(kw)
 
