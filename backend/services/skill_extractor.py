@@ -311,9 +311,64 @@ def extract_experience(text: str) -> list:
     return experience_list
 
 def extract_certifications(text: str) -> list[str]:
-    cert_keywords = ["AWS", "Azure", "Google Cloud", "GCP", "Cisco", "CompTIA", "Oracle", "Microsoft Certified"]
-    found = set()
+    if not text:
+        return []
+
+    found = []
+    seen = set()
+
+    def _add(item: str):
+        cleaned = re.sub(r'^[\s•\-\*\u2022\u25cf\d\.\)]+', '', item).strip()
+        if 3 <= len(cleaned) <= 140 and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            found.append(cleaned)
+
+    # 1. Extract lines under a Certifications / Certificates section
+    lines = text.splitlines()
+    in_cert_section = False
+    section_stop_re = re.compile(
+        r'^(?:education|experience|work experience|projects?|skills?|technical skills|'
+        r'summary|objective|profile|publications?|awards?|extracurricular|languages?|interests?|declaration)\b',
+        re.IGNORECASE,
+    )
+    cert_header_re = re.compile(
+        r'^(?:certifications?|certificates?|licenses?\s*(?:&|and)\s*certifications?|courses?\s*(?:&|and)\s*certifications?)\s*[:\-]?\s*(.*)$',
+        re.IGNORECASE,
+    )
+
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        header_match = cert_header_re.match(line)
+        if header_match:
+            in_cert_section = True
+            inline_rest = header_match.group(1).strip()
+            if inline_rest:
+                for part in re.split(r'[|;,]', inline_rest):
+                    if part.strip():
+                        _add(part)
+            continue
+
+        if in_cert_section:
+            if section_stop_re.match(line) and len(line.split()) <= 4:
+                in_cert_section = False
+                continue
+            _add(line)
+
+    # 2. Fallback / supplement: well-known certification providers & credentials
+    cert_keywords = [
+        "AWS", "Azure", "Google Cloud", "GCP", "Cisco", "CompTIA", "Oracle",
+        "Microsoft Certified", "NPTEL", "Coursera", "Udemy", "freeCodeCamp",
+        "HackerRank", "Infosys Springboard", "IBM", "Meta", "Databricks",
+        "Snowflake", "TensorFlow", "Kubernetes", "Red Hat", "PMP", "Scrum"
+    ]
+    lower_text = text.lower()
     for kw in cert_keywords:
-        if kw.lower() in text.lower():
-            found.add(kw)
-    return list(found)
+        if re.search(rf'\b{re.escape(kw.lower())}\b', lower_text):
+            # Only add standalone keyword if no extracted line already mentions it
+            if not any(kw.lower() in item.lower() for item in found):
+                _add(kw)
+
+    return found[:15]
