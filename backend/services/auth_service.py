@@ -285,18 +285,23 @@ def register_user(req: UserRegisterRequest) -> RegistrationResponse:
     email_clean = req.email.strip().lower()
     supabase = get_supabase()
 
-    # 1. Check if email already exists
-    if email_clean in _LOCAL_USERS_DB:
-        raise ValueError("An account with this email address already exists. Please log in.")
-
+    # 1. Check if email already exists (Supabase is source of truth when connected)
+    supabase_checked = False
     if supabase:
         try:
             existing = supabase.table("user_profiles").select("id").eq("email", email_clean).execute()
+            supabase_checked = True
             if existing.data:
                 raise ValueError("An account with this email address already exists. Please log in.")
+            # If deleted from Supabase, evict any stale in-memory cache entry
+            _LOCAL_USERS_DB.pop(email_clean, None)
         except Exception as e:
             if "already exists" in str(e):
                 raise e
+            logger.warning(f"Supabase existence check failed, falling back to local cache: {e}")
+
+    if not supabase_checked and email_clean in _LOCAL_USERS_DB:
+        raise ValueError("An account with this email address already exists. Please log in.")
 
     # 2. Hash password & prepare record
     pwd_hash = hash_password(req.password)
@@ -379,11 +384,8 @@ def login_user(req: UserLoginRequest) -> AuthResponse:
     supabase = get_supabase()
     user_record = None
 
-    # Check local DB (only trust cache if it actually has password_hash)
-    cached = _LOCAL_USERS_DB.get(email_clean)
-    if cached and cached.get("password_hash"):
-        user_record = cached
-    elif supabase:
+    # Query Supabase as source of truth when connected; fall back to local cache if unavailable
+    if supabase:
         try:
             resp = supabase.table("user_profiles").select("*").eq("email", email_clean).execute()
             if resp.data:
@@ -419,8 +421,15 @@ def login_user(req: UserLoginRequest) -> AuthResponse:
                     "email_verified": is_verified
                 }
                 _LOCAL_USERS_DB[email_clean] = user_record
+            else:
+                _LOCAL_USERS_DB.pop(email_clean, None)
         except Exception as e:
             logger.warning(f"Supabase user lookup failed: {e}")
+
+    if not user_record:
+        cached = _LOCAL_USERS_DB.get(email_clean)
+        if cached and cached.get("password_hash"):
+            user_record = cached
 
     if not user_record:
         raise ValueError("Invalid email or password.")
